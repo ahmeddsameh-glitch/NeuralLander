@@ -39,6 +39,7 @@ class Neuron :
     def error_calculation_output_layer(self,target):
         self.error = target - self.output
         self.gradient_calculation()
+    # old weights not new ones
     def error_calculation_hidden_layer(self,next_layer_deltas,next_layer_weights):
         self.error = 0 
         for delta , weight in zip(next_layer_deltas,next_layer_weights):
