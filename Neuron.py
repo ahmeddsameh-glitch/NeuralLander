@@ -7,9 +7,9 @@ class Neuron :
         self.bias = np.random.randn()
         self.output = 0
         self.error = 0
-        self.my_lambda = 0.8
-        self.eta = 0.01
-        self.alpha = 0.6
+        self.my_lambda = 0.5
+        self.eta = 0.05 # Learning rate
+        self.alpha = 0.5 # momentum
         self.current_delta = 0
         # last weights of previous change
         self.previous_weight_changes = [0.0] * num_inputs
