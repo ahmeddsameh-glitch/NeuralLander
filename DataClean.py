@@ -1,114 +1,99 @@
 import random
+import numpy as np
+import pandas as pd
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import MinMaxScaler
+
 #  [X_dist, Y_dist, Vel_Y, Vel_X]
 # task  : training 70% , normalize on the training data , limit to 1 if bigger , limit to 0 if smaller
-# the thing is we need to do the normalize only 
-class CleanData :
+# min/max are learned from the training data only, then applied to all three sets
+COLUMNS = ["X_dist", "Y_dist", "Vel_Y", "Vel_X"]
 
-    def __init__(self):
 
-        data = open("ce889_dataCollection.csv", "r")
-        self.raw_text = data.read()
-        self.list = []
+class CleanData:
+
+    def __init__(self, filename="ce889_dataCollection.csv"):
+        # the CSV is only read when split_lines() is called, so playing with saved weights doesn't load it
+        self.filename = filename
         self.mins = []
         self.maxs = []
-        self.train_data  = []
+        self.train_data = []
         self.val_data = []
         self.test_data = []
-        random.seed(42)
-    # split the raw text to lines
+        self.seed = 42
+        # seed used by shuffle_list (NeuralNetHolder shuffles train_data every epoch)
+        random.seed(self.seed)
+
     def shuffle_list(self, data_list):
         random.shuffle(data_list)
 
-    def split_data(self):
-        lines = self.raw_text.split("\n")
-        return lines
-    # split the lines to line by line,use also the numbers itself 
+    def load_and_clean(self):
+        # read the CSV; there is no header row, so we give the column names ourselves
+        df = pd.read_csv(self.filename, header=None, names=COLUMNS, skip_blank_lines=True)
+        # any value that is not a number (text, broken lines) becomes NaN
+        df = df.apply(pd.to_numeric, errors="coerce")
+        # inf / -inf also count as bad values
+        df = df.replace([np.inf, -np.inf], np.nan)
+        # drop rows with any bad value (this also drops rows that had fewer than 4 numbers)
+        df = df.dropna()
+        # drop duplicate rows, compared as numbers (so "1.0" and "1" are the same)
+        df = df.drop_duplicates()
+        print(f"clean rows : {len(df)}")
+        return df
+
+    # kept the same name so NeuralNetHolder doesn't need to change
     def split_lines(self):
-        lines = self.split_data()
-        unique_lines = set()
-        #clean data
-        for line in lines:
-            # if there is whitespaces remove it
-            line = line.strip()
-            # check duplicates
-            if line in unique_lines:
-                continue
-            unique_lines.add(line)  
-            # split the line to numbers then put them in vector
-            row_part = line.split(",")
-            # from the observation the data is 4 vectors, so if not 4 ignore it
-            if len(row_part) != 4:
-                continue
-            float_row = []
-            try:  
-                for num in row_part:
-                    float_row.append(float(num))
-                self.list.append(float_row)
-            except ValueError:
-                    continue
-        self.split_dataset()
-        # min/max should be on training data only , normalization to all 
-        self.normalization()
-        return self.train_data , self.val_data , self.test_data
-        
-    def split_dataset(self):
-        # Shuffle the data randomly so training/val/test get a mixed distribution
-        self.shuffle_list(self.list)
-        total_rows = len(self.list)
-        percentage_train_data = int(total_rows * 0.70)
-        percentage_val_data = int(total_rows * 0.85)
-        # split is 70% for training data , 15% for validation data, 15% for testing data
-        self.train_data = self.list[:percentage_train_data]
-        self.val_data =  self.list[percentage_train_data:percentage_val_data]
-        self.test_data = self.list[percentage_val_data:]
+        df = self.load_and_clean()
+        train_df, val_df, test_df = self.split_dataset(df)
+        # min/max should be on training data only , normalization to all
+        self.normalization(train_df, val_df, test_df)
+        return self.train_data, self.val_data, self.test_data
 
-    def get_min_max(self):
-        for col_index in range(len(self.train_data[0])):
-            current_min = self.train_data[0][col_index]
-            current_max = self.train_data[0][col_index]
-            for row in self.train_data:
-                current_min = min(current_min,row[col_index])
-                current_max = max(current_max,row[col_index])
-            self.mins.append(current_min)
-            self.maxs.append(current_max)
+    def split_dataset(self, df):
+        # 70% training, then split the remaining 30% in half -> 15% validation, 15% testing
+        # shuffle=True mixes the rows first; random_state makes the split the same on every run
+        train_df, temp_df = train_test_split(df, train_size=0.70, shuffle=True, random_state=self.seed)
+        val_df, test_df = train_test_split(temp_df, test_size=0.50, shuffle=True, random_state=self.seed)
+        return train_df, val_df, test_df
+
+    def normalization(self, train_df, val_df, test_df):
+        # fit = learn min and max of each column from the training data only
+        # clip=True = values outside the training range are limited to 0..1 (only val/test can go outside)
+        scaler = MinMaxScaler(clip=True)
+        scaler.fit(train_df)
+
+        # keep mins/maxs as plain lists: NeuralNetHolder saves them with the weights and
+        # normalize_value / denormalize use them during the game
+        self.mins = scaler.data_min_.tolist()
+        self.maxs = scaler.data_max_.tolist()
         print(f"mins : {self.mins}\nmaxs : {self.maxs}")
-        
-    def normalize_value(self,val,col_index,clip=True):
-        # in normalization training data gonna be treated different than validation and testing data cause they are unseen data
-        norm_val = (val - self.mins[col_index]) / (self.maxs[col_index] - self.mins[col_index])
-        if clip:
-            if norm_val > 1.0:
-                norm_val = 1.0
-            elif norm_val < 0.0:
-                norm_val = 0.0
-        return norm_val
-        
-    def denormalize(self, normalized_val, col_index):
-       return normalized_val * (self.maxs[col_index] - self.mins[col_index]) + self.mins[col_index]
-    
-    def normalization(self):
-        self.get_min_max()
-        for row in self.train_data:
-            for col_index in range(len(row)):
-                row[col_index] = self.normalize_value(row[col_index], col_index, clip=False)
 
-        for row in self.val_data:
-            for col_index in range(len(row)):
-                row[col_index] = self.normalize_value(row[col_index], col_index, clip=True)
-
-        for row in self.test_data:
-            for col_index in range(len(row)):
-                row[col_index] = self.normalize_value(row[col_index], col_index, clip=True)
+        # transform = apply (val - min) / (max - min); .tolist() gives normal Python lists
+        # so the training loop and random.shuffle work on them like before
+        self.train_data = scaler.transform(train_df).tolist()
+        self.val_data = scaler.transform(val_df).tolist()
+        self.test_data = scaler.transform(test_df).tolist()
 
         self.write_in_file()
 
+    # used by NeuralNetHolder.predict() on single live values every frame;
+    # plain Python is faster than the scaler for one number at a time
+    def normalize_value(self, val, col_index, clip=True):
+        col_range = self.maxs[col_index] - self.mins[col_index]
+        # a column with a constant value would divide by zero
+        if col_range == 0:
+            return 0.0
+        norm_val = (val - self.mins[col_index]) / col_range
+        if clip:
+            norm_val = min(max(norm_val, 0.0), 1.0)
+        return norm_val
+
+    def denormalize(self, normalized_val, col_index):
+        return normalized_val * (self.maxs[col_index] - self.mins[col_index]) + self.mins[col_index]
+
     def save_csv(self, filename, dataset):
-        lines = ["X_dist,Y_dist,Vel_Y,Vel_X"]
-        for row in dataset:
-            lines.append(",".join(str(val) for val in row))
-        with open(filename, "w") as f:
-            f.write("\n".join(lines))
-    
+        pd.DataFrame(dataset, columns=COLUMNS).to_csv(filename, index=False)
+
     def write_in_file(self):
         self.save_csv("train_data.csv", self.train_data)
         self.save_csv("val_data.csv", self.val_data)
